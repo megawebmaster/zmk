@@ -30,6 +30,29 @@ config ZMK_SPLIT_PERIPHERAL_HID_INDICATORS
     help
       Enable propagating the HID (LED) Indicator state to the split peripheral(s).
 
+config ZMK_SPLIT_PERIPHERAL_STATUS_REPORTING
+    bool "Peripheral Status Reporting"
+    default y
+    select ZMK_LOW_PRIORITY_WORK_QUEUE if ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Enable propagating the central's status (active layer, peripheral battery levels,
+      selected endpoint and BLE profile state, WPM) to the split peripheral(s), so a
+      peripheral carrying a display can show it.
+
+      Defaulted on for any split build: the central image may not include the shield
+      that wants the data, so it cannot be selected from the display shield's Kconfig.
+
+if ZMK_SPLIT_PERIPHERAL_STATUS_REPORTING
+
+config ZMK_SPLIT_PERIPHERAL_STATUS_INTERVAL_S
+    int "Seconds between periodic peripheral status broadcasts"
+    default 60
+    help
+      Layer and endpoint changes are sent immediately. Battery levels and WPM ride this
+      periodic tick instead, to avoid one BLE write (and one ePaper refresh) per second.
+
+endif # ZMK_SPLIT_PERIPHERAL_STATUS_REPORTING
+
 endif # ZMK_SPLIT
 
 rsource "bluetooth/Kconfig"

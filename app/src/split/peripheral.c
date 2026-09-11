@@ -22,6 +22,10 @@
 #include <zmk/events/hid_indicators_changed.h>
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_STATUS_REPORTING)
+#include <zmk/events/split_peripheral_status_data_changed.h>
+#endif
+
 #include <zephyr/init.h>
 #include <zephyr/logging/log.h>
 
@@ -64,6 +68,21 @@ int zmk_split_transport_peripheral_command_handler(
     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_HID_INDICATORS: {
         return raise_zmk_hid_indicators_changed((struct zmk_hid_indicators_changed){
             .indicators = cmd.data.set_hid_indicators.indicators});
+    }
+#endif
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_PERIPHERAL_STATUS_REPORTING)
+    case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_SET_PERIPHERAL_STATUS: {
+        struct zmk_split_peripheral_status_data_changed ev = {
+            .source = cmd.data.set_peripheral_status.source,
+            .layer_index = cmd.data.set_peripheral_status.layer_index,
+            .endpoint_transport = cmd.data.set_peripheral_status.endpoint_transport,
+            .active_profile_index = cmd.data.set_peripheral_status.active_profile_index,
+            .profile_flags = cmd.data.set_peripheral_status.profile_flags,
+            .wpm = cmd.data.set_peripheral_status.wpm,
+        };
+        memcpy(ev.battery_levels, cmd.data.set_peripheral_status.battery_levels,
+               sizeof(ev.battery_levels));
+        return raise_zmk_split_peripheral_status_data_changed(ev);
     }
 #endif
     default:
