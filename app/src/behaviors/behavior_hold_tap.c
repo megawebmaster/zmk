@@ -89,6 +89,10 @@ struct active_hold_tap {
 
     // initialized to -1, which is to be interpreted as "no other key has been pressed yet"
     int32_t position_of_first_other_key_pressed;
+
+    // Position of the first key pressed after this one, regardless of hold-trigger-on-release.
+    // Initialized to -1. Only used by positional retro-taps.
+    int32_t first_position_pressed_after;
 };
 
 // The undecided hold tap is the hold tap that needs to be decided before
@@ -269,6 +273,7 @@ static struct active_hold_tap *store_hold_tap(struct zmk_behavior_binding_event 
         active_hold_taps[i].param_tap = param_tap;
         active_hold_taps[i].timestamp = event->timestamp;
         active_hold_taps[i].position_of_first_other_key_pressed = -1;
+        active_hold_taps[i].first_position_pressed_after = -1;
         return &active_hold_taps[i];
     }
     return NULL;
@@ -492,14 +497,23 @@ static int release_binding(struct active_hold_tap *hold_tap) {
     }
 }
 
-static bool is_first_other_key_pressed_trigger_key(struct active_hold_tap *hold_tap) {
-    for (int i = 0; i < hold_tap->config->hold_trigger_key_positions_len; i++) {
-        if (hold_tap->config->hold_trigger_key_positions[i] ==
-            hold_tap->position_of_first_other_key_pressed) {
+static bool is_trigger_key(const struct behavior_hold_tap_config *config, int32_t position) {
+    for (int i = 0; i < config->hold_trigger_key_positions_len; i++) {
+        if (config->hold_trigger_key_positions[i] == position) {
             return true;
         }
     }
     return false;
+}
+
+static bool is_first_other_key_pressed_trigger_key(struct active_hold_tap *hold_tap) {
+    return is_trigger_key(hold_tap->config, hold_tap->position_of_first_other_key_pressed);
+}
+
+// A retro-tap with hold-trigger-key-positions stays undecided past the tapping term until a
+// trigger key is pressed, so keys outside the trigger positions can never turn it into a hold.
+static bool is_positional_retro_tap(const struct behavior_hold_tap_config *config) {
+    return config->retro_tap && config->hold_trigger_key_positions_len > 0;
 }
 
 // Force a tap decision if the positional conditions for a hold decision are not met.
@@ -542,6 +556,11 @@ static void decide_hold_tap(struct active_hold_tap *hold_tap,
         return;
     }
 
+    if (decision_moment == HT_TIMER_EVENT && is_positional_retro_tap(hold_tap->config) &&
+        !is_trigger_key(hold_tap->config, hold_tap->first_position_pressed_after)) {
+        return;
+    }
+
     // If the hold-tap behavior is still undecided, attempt to decide it.
     switch (hold_tap->config->flavor) {
     case FLAVOR_HOLD_PREFERRED:
@@ -563,6 +582,12 @@ static void decide_hold_tap(struct active_hold_tap *hold_tap,
     }
 
     decide_positional_hold(hold_tap);
+
+    // The timer only decides a positional retro-tap once a trigger key is pressed, so the hold
+    // is already interrupted and must be pressed right away.
+    if (hold_tap->status == STATUS_HOLD_TIMER && is_positional_retro_tap(hold_tap->config)) {
+        hold_tap->status = STATUS_HOLD_INTERRUPT;
+    }
 
     // Since the hold-tap has been decided, clean up undecided_hold_tap and
     // execute the decided behavior.
@@ -734,8 +759,18 @@ static int position_state_changed_listener(const zmk_event_t *eh) {
         return ZMK_EV_EVENT_BUBBLE;
     }
 
+    if (ev->state && undecided_hold_tap->first_position_pressed_after == -1) {
+        undecided_hold_tap->first_position_pressed_after = ev->position;
+    }
+
+    // Releasing a key that was already down before a positional retro-tap says nothing about
+    // which key it is being combined with.
+    const bool ignore_release = !ev->state && is_positional_retro_tap(undecided_hold_tap->config) &&
+                                !have_captured_keydown_event(ev->position);
+
     // Store the position of pressed key for positional hold-tap purposes.
-    if ((undecided_hold_tap->config->hold_trigger_on_release !=
+    if (!ignore_release &&
+        (undecided_hold_tap->config->hold_trigger_on_release !=
          ev->state) // key has been pressed and hold_trigger_on_release is not set, or key
                     // has been released and hold_trigger_on_release is set
         && (undecided_hold_tap->position_of_first_other_key_pressed ==
